@@ -30,5 +30,6 @@ public class RegistrationTests
             .Where(r => r.ServiceType == typeof(IHandle<ApplicationStartedEvent>))
             .Select(r => r.Factory.ImplementationType);
         Assert.Contains(typeof(BuiltInMatchSpecificationRemover), startupHandlers);
+        Assert.Contains(typeof(StaleInstallCleanup), startupHandlers);
     }
 }
