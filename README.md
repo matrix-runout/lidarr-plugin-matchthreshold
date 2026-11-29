@@ -19,13 +19,11 @@ Plugins need a Lidarr build with plugin support (the nightly/plugins branch).
 
 ### Installed before the move to matrix-runout?
 
-This repository moved to `matrix-runout/lidarr-plugin-matchthreshold` from its previous GitHub account. Lidarr keeps each plugin in a folder named after the repository owner, so an update from the new location installs a second copy next to the old one. Reinstall once to avoid that:
+This repository moved to `matrix-runout/lidarr-plugin-matchthreshold` from its previous GitHub account. Your existing install keeps working, and Lidarr still finds updates because GitHub redirects the old address. Lidarr keeps each plugin in a folder named after the repository owner, though, so the first update after the move installs into a new folder next to the old one.
 
-1. In **System > Plugins**, uninstall Match Threshold.
-2. Install it again from `https://github.com/matrix-runout/lidarr-plugin-matchthreshold`.
-3. Restart Lidarr.
+The current release removes the old copy on its first start and logs a warning asking you to restart Lidarr. After one restart, a single copy loads. Lidarr keeps your Match Threshold settings.
 
-Your Match Threshold settings are kept.
+If **System > Plugins** still lists Match Threshold twice after the restart, uninstall both, install from `https://github.com/matrix-runout/lidarr-plugin-matchthreshold`, and restart Lidarr.
 
 ## Configure
 
