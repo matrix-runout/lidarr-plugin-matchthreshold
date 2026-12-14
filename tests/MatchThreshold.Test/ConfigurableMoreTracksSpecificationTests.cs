@@ -163,6 +163,13 @@ public class ConfigurableMoreTracksSpecificationTests
         return new ConfigurableMoreTracksSpecification(reader.Object, Logger);
     }
 
+    private static NzbDrone.Core.MediaFiles.TrackImport.Identification.Distance TrackDistance(double value)
+    {
+        var distance = new NzbDrone.Core.MediaFiles.TrackImport.Identification.Distance();
+        distance.Add("track_title", value);
+        return distance;
+    }
+
     private static AlbumRelease Existing(LocalAlbumRelease release)
     {
         return release.AlbumRelease.Album.Value.AlbumReleases.Value.Single(r => r.Monitored);
@@ -173,7 +180,8 @@ public class ConfigurableMoreTracksSpecificationTests
     {
         var profile = new QualityProfile
         {
-            Items = new[] { Quality.MP3_192, Quality.MP3_320, Quality.FLAC }
+            UpgradeAllowed = true,
+            Items = new[] { Quality.Unknown, Quality.MP3_192, Quality.MP3_320, Quality.FLAC }
                 .Select(q => new QualityProfileQualityItem { Quality = q, Allowed = true })
                 .ToList()
         };
@@ -198,7 +206,7 @@ public class ConfigurableMoreTracksSpecificationTests
         other.Album = album;
 
         var localTracks = Enumerable.Range(1, newTracks)
-            .Select(_ => new LocalTrack { Quality = new QualityModel(newQuality) })
+            .Select(_ => new LocalTrack { Quality = new QualityModel(newQuality), Distance = TrackDistance(0.1) })
             .ToList();
 
         return new LocalAlbumRelease(localTracks)

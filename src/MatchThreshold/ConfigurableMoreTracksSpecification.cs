@@ -6,6 +6,7 @@ using NzbDrone.Core.Download;
 using NzbDrone.Core.MediaFiles.TrackImport;
 using NzbDrone.Core.Music;
 using NzbDrone.Core.Parser.Model;
+using NzbDrone.Core.Profiles.Qualities;
 using NzbDrone.Core.Qualities;
 
 namespace NzbDrone.Core.Plugins.MatchThreshold;
@@ -14,7 +15,8 @@ namespace NzbDrone.Core.Plugins.MatchThreshold;
 /// Copy of Lidarr's MoreTracksSpecification with one exception added. Lidarr rejects a download that
 /// matched a different release than the monitored one when it has fewer tracks than the monitored
 /// release has files, whatever the quality. With the fewer-tracks option on, such a download is
-/// accepted when it is a quality upgrade and is short by no more tracks than the configured cap.
+/// accepted when it is a quality upgrade, every one of its tracks will import, and it is short by no
+/// more tracks than the configured cap.
 ///
 /// With the option off, or when anything needed for the exception can't be read, the result is the
 /// same as Lidarr's check. BuiltInMatchSpecificationRemover takes the built-in one out at startup.
@@ -23,6 +25,10 @@ public class ConfigurableMoreTracksSpecification : IImportDecisionEngineSpecific
 {
     // Lidarr's own message, kept identical so the built-in behavior reads the same in the queue.
     internal const string BuiltInRejection = "Has fewer tracks than existing release";
+
+    // Lidarr's CloseTrackMatchSpecification limit (a 60% match). It runs per track after this check and
+    // isn't replaced by the plugin, so a track beyond it is dropped from the import.
+    internal const double LidarrTrackDistanceLimit = 0.4;
 
     private readonly IMatchThresholdSettingsReader _settings;
     private readonly Logger _logger;
@@ -59,6 +65,13 @@ public class ConfigurableMoreTracksSpecification : IImportDecisionEngineSpecific
             return Decision.Reject($"{BuiltInRejection} ({tracksLost} fewer, at most {policy.MaxTracksLost} allowed)");
         }
 
+        // Lidarr removes every existing file once one track imports, so a download whose tracks won't all
+        // import would lose more tracks than the cap allows.
+        if (!EveryTrackWillImport(item))
+        {
+            return Decision.Reject($"{BuiltInRejection} (a track match is below 60%, so not every track would import)");
+        }
+
         if (!IsQualityUpgrade(item, existingRelease))
         {
             return Decision.Reject($"{BuiltInRejection} (not a quality upgrade)");
@@ -68,16 +81,32 @@ public class ConfigurableMoreTracksSpecification : IImportDecisionEngineSpecific
         return Decision.Accept();
     }
 
+    private static bool EveryTrackWillImport(LocalAlbumRelease item)
+    {
+        return item.LocalTracks.All(x => x.Distance != null && x.Distance.NormalizedDistance() <= LidarrTrackDistanceLimit);
+    }
+
     /// <summary>
-    /// True when the lowest quality among the new files is strictly higher than the lowest quality among
-    /// the existing files. Revision (proper, repack) doesn't count: that alone isn't worth losing tracks.
-    /// Anything that can't be compared counts as not an upgrade.
+    /// True when no new file is a lower quality than any existing file, and the lowest quality among the
+    /// new files is strictly higher than the lowest among the existing files. So a lossy download can't
+    /// replace an album that is mostly lossless just because one existing file is worse.
+    ///
+    /// Revision (proper, repack) doesn't count: that alone isn't worth losing tracks. The artist's quality
+    /// profile must allow upgrades and allow the new qualities. Anything that can't be compared, such as
+    /// an unknown quality or one that isn't in the profile, counts as not an upgrade.
     /// </summary>
     private bool IsQualityUpgrade(LocalAlbumRelease item, AlbumRelease existingRelease)
     {
         try
         {
-            var comparer = new QualityModelComparer(item.AlbumRelease.Album.Value.Artist.Value.QualityProfile);
+            var profile = item.AlbumRelease.Album.Value.Artist.Value.QualityProfile.Value;
+            var comparer = new QualityModelComparer(profile);
+
+            if (!profile.UpgradeAllowed)
+            {
+                _logger.Debug("Match Threshold: the quality profile doesn't allow upgrades, so this isn't treated as a quality upgrade");
+                return false;
+            }
 
             var newQualities = item.LocalTracks.Select(x => x.Quality?.Quality).ToList();
             var existingQualities = existingRelease.Tracks.Value
@@ -86,22 +115,47 @@ public class ConfigurableMoreTracksSpecification : IImportDecisionEngineSpecific
                 .ToList();
 
             if (newQualities.Count == 0 || existingQualities.Count == 0 ||
-                newQualities.Any(q => q == null) || existingQualities.Any(q => q == null))
+                newQualities.Concat(existingQualities).Any(q => ProfileItem(profile, q) == null))
             {
-                _logger.Debug("Match Threshold: a file's quality is unknown, so this isn't treated as a quality upgrade");
+                _logger.Debug("Match Threshold: a file's quality is unknown or not in the quality profile, so this isn't treated as a quality upgrade");
+                return false;
+            }
+
+            if (newQualities.Any(q => !ProfileItem(profile, q)!.Allowed))
+            {
+                _logger.Debug("Match Threshold: the quality profile doesn't allow a new file's quality, so this isn't treated as a quality upgrade");
                 return false;
             }
 
             var newMinimum = newQualities.OrderBy(q => q, comparer).First();
-            var existingMinimum = existingQualities.OrderBy(q => q, comparer).First();
-            _logger.Debug("Min quality of new files: {0}. Min quality of existing files: {1}", newMinimum, existingMinimum);
+            var existingOrdered = existingQualities.OrderBy(q => q, comparer).ToList();
+            var existingMinimum = existingOrdered.First();
+            var existingMaximum = existingOrdered.Last();
+            _logger.Debug("Min quality of new files: {0}. Existing files: {1} to {2}", newMinimum, existingMinimum, existingMaximum);
 
-            return comparer.Compare(newMinimum, existingMinimum) > 0;
+            return comparer.Compare(newMinimum, existingMaximum) >= 0 &&
+                   comparer.Compare(newMinimum, existingMinimum) > 0;
         }
         catch (Exception ex)
         {
             _logger.Warn(ex, "Match Threshold: could not compare qualities, so the release with fewer tracks is rejected");
             return false;
         }
+    }
+
+    /// <summary>
+    /// The profile's top-level entry for a quality, whether listed on its own or inside a group.
+    /// Null for a missing or unknown quality, which the profile would otherwise rank lowest.
+    /// </summary>
+    private static QualityProfileQualityItem? ProfileItem(QualityProfile profile, Quality? quality)
+    {
+        if (quality == null || quality == Quality.Unknown)
+        {
+            return null;
+        }
+
+        return profile.Items.FirstOrDefault(i =>
+            (i.Quality != null && i.Quality.Id == quality.Id) ||
+            (i.Items != null && i.Items.Any(g => g.Quality != null && g.Quality.Id == quality.Id)));
     }
 }

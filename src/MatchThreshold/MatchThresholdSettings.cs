@@ -57,7 +57,7 @@ public class MatchThresholdSettings : IProviderConfig
     [FieldDefinition(3, Label = "Replacing files: minimum track match (%)", Type = FieldType.Number, Section = MetadataSectionType.Metadata, HelpText = "For albums that already have files. Lidarr's default is 60, lowest allowed is 40.", HelpTextWarning = ReplacingTrackFieldWarning)]
     public int ReplacingTrackMatchMinimum { get; set; } = LidarrTrackMatchMinimum;
 
-    [FieldDefinition(4, Label = "Fewer tracks: allow for a quality upgrade", Type = FieldType.Checkbox, Section = MetadataSectionType.Metadata, HelpText = "Lets a download replace a different release that has more tracks, when every new file is a higher quality than the lowest-quality file you have. Lidarr rejects these with \"Has fewer tracks than existing release\".", HelpTextWarning = FewerTracksFieldWarning)]
+    [FieldDefinition(4, Label = "Fewer tracks: allow for a quality upgrade", Type = FieldType.Checkbox, Section = MetadataSectionType.Metadata, HelpText = "Lets a download replace a different release that has more tracks, when no new file is a lower quality than any file you have and the worst new file beats your worst file. Lidarr rejects these with \"Has fewer tracks than existing release\".", HelpTextWarning = FewerTracksFieldWarning)]
     public bool AllowFewerTracksForQualityUpgrade { get; set; }
 
     [FieldDefinition(5, Label = "Fewer tracks: most tracks to give up", Type = FieldType.Number, Section = MetadataSectionType.Metadata, HelpText = "Used with the option above. A download that is short by more tracks than this is still rejected. Default is 2.")]

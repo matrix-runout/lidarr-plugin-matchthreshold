@@ -80,7 +80,16 @@ Two settings change that:
 | Fewer tracks: allow for a quality upgrade | Off | Accepts a download with fewer tracks when it's a quality upgrade. |
 | Fewer tracks: most tracks to give up | 2 | The download can be short by this many tracks at most. Allowed values are 1 to 99. |
 
-A download is a quality upgrade when its lowest-quality file is a higher quality than the lowest-quality file you have for the album. Quality order comes from the artist's quality profile. A proper or repack of the same quality doesn't count.
+A download is a quality upgrade when both of these are true:
+
+- No new file is a lower quality than any file you have for the album.
+- The lowest-quality new file is a higher quality than the lowest-quality file you have.
+
+So FLAC replaces MP3, and an all-FLAC download replaces an album that mixes FLAC and MP3. An MP3 download never replaces an album that has a FLAC file.
+
+Quality order comes from the artist's quality profile. The profile must have **Upgrades Allowed** selected and must allow the new quality. A proper or repack of the same quality doesn't count. A file with an unknown quality, or a quality that isn't in the profile, can't be compared, so the download is rejected.
+
+Every track in the download must also match its MusicBrainz track at 60% or better, which is Lidarr's own limit for importing a track. Lidarr removes all the files you have as soon as one new track imports, so a download with a track that wouldn't import is rejected.
 
 > **Warning:** When Lidarr imports a different release, it removes the files of the release you had. Your library loses the tracks the new release doesn't have. With a recycle bin set (Settings > Media Management), they go there.
 
@@ -91,6 +100,7 @@ When the option is on and a download is still rejected, the message says why:
 ```text
 Has fewer tracks than existing release (3 fewer, at most 2 allowed)
 Has fewer tracks than existing release (not a quality upgrade)
+Has fewer tracks than existing release (a track match is below 60%, so not every track would import)
 ```
 
 Lidarr's other checks still apply. The download must still pass the album and track match minimums.
