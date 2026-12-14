@@ -89,7 +89,7 @@ So FLAC replaces MP3, and an all-FLAC download replaces an album that mixes FLAC
 
 Quality order comes from the artist's quality profile. The profile must have **Upgrades Allowed** selected and must allow the new quality. A proper or repack of the same quality doesn't count. A file with an unknown quality, or a quality that isn't in the profile, can't be compared, so the download is rejected.
 
-Every track in the download must also match its MusicBrainz track at 60% or better, which is Lidarr's own limit for importing a track. Lidarr removes all the files you have as soon as one new track imports, so a download with a track that wouldn't import is rejected.
+Every file in the download must also be one that Lidarr will import. Lidarr checks each file on its own, for example that it matches its MusicBrainz track at 60% or better and that there's enough free space. Lidarr removes all the files you have as soon as one new track imports, so a download with a file that wouldn't import is rejected.
 
 > **Warning:** When Lidarr imports a different release, it removes the files of the release you had. Your library loses the tracks the new release doesn't have. With a recycle bin set (Settings > Media Management), they go there.
 
@@ -100,7 +100,7 @@ When the option is on and a download is still rejected, the message says why:
 ```text
 Has fewer tracks than existing release (3 fewer, at most 2 allowed)
 Has fewer tracks than existing release (not a quality upgrade)
-Has fewer tracks than existing release (a track match is below 60%, so not every track would import)
+Has fewer tracks than existing release (not every track would import: a track match is below 60%)
 ```
 
 Lidarr's other checks still apply. The download must still pass the album and track match minimums.

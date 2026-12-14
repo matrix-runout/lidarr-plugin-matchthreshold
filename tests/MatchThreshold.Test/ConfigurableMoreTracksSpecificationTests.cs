@@ -151,7 +151,7 @@ public class ConfigurableMoreTracksSpecificationTests
     public void Settings_are_not_read_when_the_release_is_not_short()
     {
         var reader = new Mock<IMatchThresholdSettingsReader>(MockBehavior.Strict);
-        var spec = new ConfigurableMoreTracksSpecification(reader.Object, Logger);
+        var spec = new ConfigurableMoreTracksSpecification(reader.Object, TrackSpecs.None, Logger);
 
         Assert.True(spec.IsSatisfiedBy(Download(14, Quality.FLAC, existingTracks: 14, Quality.MP3_320), null!).Accepted);
     }
@@ -160,7 +160,7 @@ public class ConfigurableMoreTracksSpecificationTests
     {
         var reader = new Mock<IMatchThresholdSettingsReader>();
         reader.Setup(r => r.Current()).Returns(MatchThresholdProfile.LidarrDefaults with { FewerTracks = policy });
-        return new ConfigurableMoreTracksSpecification(reader.Object, Logger);
+        return new ConfigurableMoreTracksSpecification(reader.Object, TrackSpecs.None, Logger);
     }
 
     private static NzbDrone.Core.MediaFiles.TrackImport.Identification.Distance TrackDistance(double value)
@@ -206,7 +206,7 @@ public class ConfigurableMoreTracksSpecificationTests
         other.Album = album;
 
         var localTracks = Enumerable.Range(1, newTracks)
-            .Select(_ => new LocalTrack { Quality = new QualityModel(newQuality), Distance = TrackDistance(0.1) })
+            .Select(i => new LocalTrack { Quality = new QualityModel(newQuality), Distance = TrackDistance(0.1), Tracks = new List<Track> { new() { Id = 100 + i } } })
             .ToList();
 
         return new LocalAlbumRelease(localTracks)

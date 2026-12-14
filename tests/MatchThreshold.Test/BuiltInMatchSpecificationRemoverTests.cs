@@ -105,7 +105,7 @@ public class BuiltInMatchSpecificationRemoverTests
 
     private static ConfigurableMoreTracksSpecification ConfigurableMoreTracks()
     {
-        return new ConfigurableMoreTracksSpecification(new Mock<IMatchThresholdSettingsReader>().Object, Logger);
+        return new ConfigurableMoreTracksSpecification(new Mock<IMatchThresholdSettingsReader>().Object, TrackSpecs.None, Logger);
     }
 
     private static ConfigurableCloseAlbumMatchSpecification Configurable()

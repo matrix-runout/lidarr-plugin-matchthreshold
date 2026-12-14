@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using NLog;
 using NzbDrone.Core.DecisionEngine;
@@ -31,11 +32,19 @@ public class ConfigurableMoreTracksSpecification : IImportDecisionEngineSpecific
     internal const double LidarrTrackDistanceLimit = 0.4;
 
     private readonly IMatchThresholdSettingsReader _settings;
+
+    // Lazy: Lidarr's per-track checks are only needed on the exception path, and resolving them while the
+    // container is still building the import decision maker isn't needed.
+    private readonly Lazy<IEnumerable<IImportDecisionEngineSpecification<LocalTrack>>> _trackSpecifications;
     private readonly Logger _logger;
 
-    public ConfigurableMoreTracksSpecification(IMatchThresholdSettingsReader settings, Logger logger)
+    public ConfigurableMoreTracksSpecification(
+        IMatchThresholdSettingsReader settings,
+        Lazy<IEnumerable<IImportDecisionEngineSpecification<LocalTrack>>> trackSpecifications,
+        Logger logger)
     {
         _settings = settings;
+        _trackSpecifications = trackSpecifications;
         _logger = logger;
     }
 
@@ -67,9 +76,10 @@ public class ConfigurableMoreTracksSpecification : IImportDecisionEngineSpecific
 
         // Lidarr removes every existing file once one track imports, so a download whose tracks won't all
         // import would lose more tracks than the cap allows.
-        if (!EveryTrackWillImport(item))
+        var blocked = FirstTrackThatWillNotImport(item, downloadClientItem);
+        if (blocked != null)
         {
-            return Decision.Reject($"{BuiltInRejection} (a track match is below 60%, so not every track would import)");
+            return Decision.Reject($"{BuiltInRejection} (not every track would import: {blocked})");
         }
 
         if (!IsQualityUpgrade(item, existingRelease))
@@ -81,9 +91,47 @@ public class ConfigurableMoreTracksSpecification : IImportDecisionEngineSpecific
         return Decision.Accept();
     }
 
-    private static bool EveryTrackWillImport(LocalAlbumRelease item)
+    /// <summary>
+    /// Runs what Lidarr will run on each file after this check: the file must be matched to a track, and
+    /// every per-track check must accept it. Returns the first reason a file would be left out, or null
+    /// when every file will import. A check that throws counts as a rejection, as it does in Lidarr.
+    /// </summary>
+    private string? FirstTrackThatWillNotImport(LocalAlbumRelease item, DownloadClientItem downloadClientItem)
     {
-        return item.LocalTracks.All(x => x.Distance != null && x.Distance.NormalizedDistance() <= LidarrTrackDistanceLimit);
+        try
+        {
+            var trackSpecifications = _trackSpecifications.Value.ToList();
+
+            foreach (var track in item.LocalTracks)
+            {
+                if (track.Tracks == null || track.Tracks.Count == 0)
+                {
+                    return "a file isn't matched to a track";
+                }
+
+                // Also checked by Lidarr's CloseTrackMatchSpecification; kept here in case that check is renamed or removed.
+                if (track.Distance == null || track.Distance.NormalizedDistance() > LidarrTrackDistanceLimit)
+                {
+                    return "a track match is below 60%";
+                }
+
+                foreach (var specification in trackSpecifications)
+                {
+                    var decision = specification.IsSatisfiedBy(track, downloadClientItem);
+                    if (!decision.Accepted)
+                    {
+                        return decision.Reason;
+                    }
+                }
+            }
+
+            return null;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn(ex, "Match Threshold: could not check whether every track would import, so the release with fewer tracks is rejected");
+            return "a track check failed";
+        }
     }
 
     /// <summary>

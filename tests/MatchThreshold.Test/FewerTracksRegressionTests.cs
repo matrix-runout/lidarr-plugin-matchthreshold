@@ -72,7 +72,7 @@ public class FewerTracksRegressionTests
             new IImportDecisionEngineSpecification<LocalAlbumRelease>[]
             {
                 new ConfigurableCloseAlbumMatchSpecification(reader, new Mock<IMediaFileService>().Object, Logger),
-                new ConfigurableMoreTracksSpecification(reader, Logger)
+                new ConfigurableMoreTracksSpecification(reader, TrackSpecs.None, Logger)
             },
             release);
 
@@ -132,7 +132,7 @@ public class FewerTracksRegressionTests
         var decision = Spec(Enabled(maxTracksLost: 2)).IsSatisfiedBy(release, null!);
 
         Assert.False(decision.Accepted);
-        Assert.Equal("Has fewer tracks than existing release (a track match is below 60%, so not every track would import)", decision.Reason);
+        Assert.Equal("Has fewer tracks than existing release (not every track would import: a track match is below 60%)", decision.Reason);
     }
 
     [Fact]
@@ -153,6 +153,56 @@ public class FewerTracksRegressionTests
         Assert.False(Spec(Enabled(maxTracksLost: 2)).IsSatisfiedBy(release, null!).Accepted);
     }
 
+    [Fact]
+    public void File_not_matched_to_a_track_is_rejected()
+    {
+        var release = Download(12, Quality.FLAC, existingTracks: 14, Quality.MP3_320);
+        release.LocalTracks[4].Tracks = new List<Track>();
+
+        var decision = Spec(Enabled(maxTracksLost: 2)).IsSatisfiedBy(release, null!);
+
+        Assert.False(decision.Accepted);
+        Assert.Equal("Has fewer tracks than existing release (not every track would import: a file isn't matched to a track)", decision.Reason);
+    }
+
+    [Fact]
+    public void Track_that_another_lidarr_check_would_reject_blocks_the_replacement()
+    {
+        // Any per-track check, such as free space, can leave a file out of the import.
+        var release = Download(12, Quality.FLAC, existingTracks: 14, Quality.MP3_320);
+        var rejectsOne = new Mock<IImportDecisionEngineSpecification<LocalTrack>>();
+        rejectsOne.Setup(s => s.IsSatisfiedBy(It.IsAny<LocalTrack>(), It.IsAny<NzbDrone.Core.Download.DownloadClientItem>()))
+            .Returns<LocalTrack, NzbDrone.Core.Download.DownloadClientItem>((t, _) => t == release.LocalTracks[7]
+                ? NzbDrone.Core.DecisionEngine.Decision.Reject("Not enough free space")
+                : NzbDrone.Core.DecisionEngine.Decision.Accept());
+        var spec = new ConfigurableMoreTracksSpecification(Reader(Enabled(maxTracksLost: 2)), TrackSpecs.Of(rejectsOne.Object), Logger);
+
+        var decision = spec.IsSatisfiedBy(release, null!);
+
+        Assert.False(decision.Accepted);
+        Assert.Equal("Has fewer tracks than existing release (not every track would import: Not enough free space)", decision.Reason);
+    }
+
+    [Fact]
+    public void Track_check_that_throws_blocks_the_replacement()
+    {
+        var release = Download(12, Quality.FLAC, existingTracks: 14, Quality.MP3_320);
+        var throws = new Mock<IImportDecisionEngineSpecification<LocalTrack>>();
+        throws.Setup(s => s.IsSatisfiedBy(It.IsAny<LocalTrack>(), It.IsAny<NzbDrone.Core.Download.DownloadClientItem>())).Throws(new InvalidOperationException("disk offline"));
+        var spec = new ConfigurableMoreTracksSpecification(Reader(Enabled(maxTracksLost: 2)), TrackSpecs.Of(throws.Object), Logger);
+
+        Assert.False(spec.IsSatisfiedBy(release, null!).Accepted);
+    }
+
+    [Fact]
+    public void Track_checks_are_not_run_while_the_option_is_off()
+    {
+        var release = Download(12, Quality.FLAC, existingTracks: 14, Quality.MP3_320);
+        var strict = new Mock<IImportDecisionEngineSpecification<LocalTrack>>(MockBehavior.Strict);
+        var spec = new ConfigurableMoreTracksSpecification(Reader(new MatchThresholdSettings()), TrackSpecs.Of(strict.Object), Logger);
+
+        Assert.Equal("Has fewer tracks than existing release", spec.IsSatisfiedBy(release, null!).Reason);
+    }
     [Fact]
     public void Upgrade_from_a_profile_group_to_a_higher_quality_is_accepted()
     {
@@ -191,7 +241,7 @@ public class FewerTracksRegressionTests
     [MemberData(nameof(OffStates))]
     public void option_off_gives_the_built_in_result_for_every_shape(string name, MatchThresholdSettings settings, bool enabled)
     {
-        var spec = new ConfigurableMoreTracksSpecification(Reader(settings, enabled), Logger);
+        var spec = new ConfigurableMoreTracksSpecification(Reader(settings, enabled), TrackSpecs.None, Logger);
         var builtIn = new MoreTracksSpecification(Logger);
 
         foreach (var existingFiles in new[] { 0, 1, 2, 14 })
@@ -225,7 +275,7 @@ public class FewerTracksRegressionTests
         var reader = new MatchThresholdSettingsReader(new Lazy<IMetadataFactory>(() => factory.Object), Logger);
         var release = Download(12, Quality.FLAC, existingTracks: 14, Quality.MP3_192);
 
-        var decision = new ConfigurableMoreTracksSpecification(reader, Logger).IsSatisfiedBy(release, null!);
+        var decision = new ConfigurableMoreTracksSpecification(reader, TrackSpecs.None, Logger).IsSatisfiedBy(release, null!);
 
         Assert.False(decision.Accepted);
         Assert.Equal("Has fewer tracks than existing release", decision.Reason);
@@ -285,7 +335,7 @@ public class FewerTracksRegressionTests
 
     private static ConfigurableMoreTracksSpecification Spec(MatchThresholdSettings settings)
     {
-        return new ConfigurableMoreTracksSpecification(Reader(settings), Logger);
+        return new ConfigurableMoreTracksSpecification(Reader(settings), TrackSpecs.None, Logger);
     }
 
     private static MatchThresholdSettingsReader Reader(MatchThresholdSettings settings, bool enabled = true)
@@ -355,7 +405,7 @@ public class FewerTracksRegressionTests
         other.Album = album;
 
         var localTracks = Enumerable.Range(1, newTracks)
-            .Select(i => new LocalTrack { Path = $"/downloads/album/{i:00}.flac", Quality = new QualityModel(newQuality), Distance = TrackDistance(0.0) })
+            .Select(i => new LocalTrack { Path = $"/downloads/album/{i:00}.flac", Quality = new QualityModel(newQuality), Distance = TrackDistance(0.0), Tracks = new List<Track> { new() { Id = 100 + i } } })
             .ToList();
 
         return new LocalAlbumRelease(localTracks)
