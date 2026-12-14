@@ -93,6 +93,8 @@ Every file in the download must also be one that Lidarr will import. Lidarr chec
 
 > **Warning:** When Lidarr imports a different release, it removes the files of the release you had. Your library loses the tracks the new release doesn't have. With a recycle bin set (Settings > Media Management), they go there.
 
+The plugin checks the cap before the import starts. Lidarr removes the files you have before it writes the new ones, as it does for any upgrade that changes release. If the import then fails partway, for example because the disk fills up, more tracks can be missing than the cap allows. The recycle bin is how you get them back.
+
 The option needs **Backed up and accept data-loss risk**. It applies to downloads only, not to files already in your library when Lidarr rescans them.
 
 When the option is on and a download is still rejected, the message says why:
