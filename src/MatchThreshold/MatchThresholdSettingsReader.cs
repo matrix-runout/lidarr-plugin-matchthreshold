@@ -45,10 +45,10 @@ public class MatchThresholdSettingsReader : IMatchThresholdSettingsReader
                 return MatchThresholdProfile.LidarrDefaults;
             }
 
-            var unacknowledged = settings.LowersAnyThreshold() && !settings.AcknowledgeDataLossRisk;
+            var unacknowledged = settings.NeedsAcknowledgement() && !settings.AcknowledgeDataLossRisk;
             if (unacknowledged && !_warnedUnacknowledged)
             {
-                _logger.Warn("Match Threshold: values below Lidarr's defaults are saved, but \"Backed up and accept data-loss risk\" is not ticked. Imports use Lidarr's 80% and 60% until it is.");
+                _logger.Warn("Match Threshold: values below Lidarr's defaults or the fewer-tracks option are saved, but \"Backed up and accept data-loss risk\" is not ticked. Imports use Lidarr's 80% and 60%, and reject releases with fewer tracks, until it is.");
             }
 
             _warnedUnacknowledged = unacknowledged;

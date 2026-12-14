@@ -12,15 +12,16 @@ using NzbDrone.Core.Parser.Model;
 namespace NzbDrone.Core.Plugins.MatchThreshold;
 
 /// <summary>
-/// Removes Lidarr's hardcoded CloseAlbumMatchSpecification from the import decision maker at startup.
+/// Removes Lidarr's hardcoded CloseAlbumMatchSpecification and MoreTracksSpecification from the import
+/// decision maker at startup.
 ///
-/// Lidarr has no way to unregister a built-in check, and every check in the list must pass, so the
+/// Lidarr has no way to unregister a built-in check, and every check in the list must pass, so a
 /// configurable copy alone can only make imports stricter. ImportDecisionMaker is a container singleton
 /// that keeps its checks in a private field; replacing that field's contents once, before any import
-/// runs, leaves the configurable copy as the only album-match check.
+/// runs, leaves each configurable copy as the only check of its kind.
 ///
-/// If Lidarr renames the field or the class, nothing is removed and an error is logged. Imports then
-/// keep working with Lidarr's built-in 80% threshold.
+/// The two checks are swapped independently. If Lidarr renames the field or a class, that check is not
+/// removed and an error is logged. Imports then keep working with Lidarr's built-in behavior for it.
 /// </summary>
 public class BuiltInMatchSpecificationRemover : IHandle<ApplicationStartedEvent>
 {
@@ -37,32 +38,44 @@ public class BuiltInMatchSpecificationRemover : IHandle<ApplicationStartedEvent>
 
     public void Handle(ApplicationStartedEvent message)
     {
+        Swap("album match check", "imports use the built-in 80% threshold", RemoveBuiltIn);
+        Swap("fewer-tracks check", "releases with fewer tracks are always rejected", RemoveBuiltInMoreTracks);
+    }
+
+    private void Swap(string check, string fallback, Func<IMakeImportDecision, RemovalResult> remove)
+    {
         try
         {
-            var result = RemoveBuiltIn(_importDecisionMaker.Value);
+            var result = remove(_importDecisionMaker.Value);
             switch (result)
             {
                 case RemovalResult.Removed:
-                    _logger.Info("Match Threshold: replaced Lidarr's built-in album match check with the configurable one");
+                    _logger.Info("Match Threshold: replaced Lidarr's built-in {0} with the configurable one", check);
                     break;
                 case RemovalResult.AlreadyRemoved:
-                    _logger.Debug("Match Threshold: built-in album match check was already removed");
+                    _logger.Debug("Match Threshold: built-in {0} was already removed", check);
                     break;
                 case RemovalResult.ConfigurableMissing:
-                    _logger.Error("Match Threshold: the configurable album match check is not registered, so Lidarr's built-in check was left in place");
+                    _logger.Error("Match Threshold: the configurable {0} is not registered, so Lidarr's built-in check was left in place", check);
                     break;
                 default:
-                    _logger.Error("Match Threshold: could not find Lidarr's album match checks ({0}). This Lidarr version is not supported; imports use the built-in 80% threshold.", result);
+                    _logger.Error("Match Threshold: could not find Lidarr's import checks ({0}) to replace the {1}. This Lidarr version is not supported; {2}.", result, check, fallback);
                     break;
             }
         }
         catch (Exception ex)
         {
-            _logger.Error(ex, "Match Threshold: failed to replace the built-in album match check; imports use the built-in 80% threshold");
+            _logger.Error(ex, "Match Threshold: failed to replace the built-in {0}; {1}", check, fallback);
         }
     }
 
-    internal static RemovalResult RemoveBuiltIn(IMakeImportDecision decisionMaker)
+    internal static RemovalResult RemoveBuiltIn(IMakeImportDecision decisionMaker) =>
+        Replace<CloseAlbumMatchSpecification, ConfigurableCloseAlbumMatchSpecification>(decisionMaker);
+
+    internal static RemovalResult RemoveBuiltInMoreTracks(IMakeImportDecision decisionMaker) =>
+        Replace<MoreTracksSpecification, ConfigurableMoreTracksSpecification>(decisionMaker);
+
+    private static RemovalResult Replace<TBuiltIn, TConfigurable>(IMakeImportDecision decisionMaker)
     {
         var field = decisionMaker.GetType().GetField(FieldName, BindingFlags.Instance | BindingFlags.NonPublic);
         if (field == null || !typeof(IEnumerable<IImportDecisionEngineSpecification<LocalAlbumRelease>>).IsAssignableFrom(field.FieldType))
@@ -78,18 +91,18 @@ public class BuiltInMatchSpecificationRemover : IHandle<ApplicationStartedEvent>
         // Materialize once: the container may hand over a lazy enumerable that builds new instances.
         var specifications = current.ToList();
 
-        if (!specifications.Any(s => s is ConfigurableCloseAlbumMatchSpecification))
+        if (!specifications.Any(s => s is TConfigurable))
         {
-            // Never remove the built-in check without the replacement; that would disable matching entirely.
+            // Never remove a built-in check without its replacement; that would disable the check entirely.
             return RemovalResult.ConfigurableMissing;
         }
 
-        if (!specifications.Any(s => s is CloseAlbumMatchSpecification))
+        if (!specifications.Any(s => s is TBuiltIn))
         {
             return RemovalResult.AlreadyRemoved;
         }
 
-        var replaced = specifications.Where(s => s is not CloseAlbumMatchSpecification).ToArray();
+        var replaced = specifications.Where(s => s is not TBuiltIn).ToArray();
         field.SetValue(decisionMaker, replaced);
         return RemovalResult.Removed;
     }

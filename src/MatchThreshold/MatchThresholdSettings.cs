@@ -26,11 +26,17 @@ public class MatchThresholdSettings : IProviderConfig
     public const int AlbumMatchFloor = 60;
     public const int TrackMatchFloor = 40;
 
+    // How many tracks a higher-quality release may be short by, when that option is on.
+    public const int DefaultMaxTracksLost = 2;
+    public const int MaxTracksLostCeiling = 99;
+
     // Per-field warnings are one line each so the dialog stays compact; the full risk is on the checkbox.
     internal const string MissingAlbumFieldWarning = "Lower values can import the wrong release. Also applies to library rescans.";
     internal const string MissingTrackFieldWarning = "Lower values can import the wrong version of a track.";
     internal const string ReplacingAlbumFieldWarning = "Lower values let a wrong release replace files you have.";
     internal const string ReplacingTrackFieldWarning = "Lower values let a wrong version replace a track you have.";
+
+    internal const string FewerTracksFieldWarning = "The tracks the new release doesn't have are removed from your library.";
 
     // Shown when saving. Lidarr lists each one under its field, so they're short too.
     internal const string BelowDefaultWarning = "Below Lidarr's default. Check Activity > History after imports.";
@@ -51,17 +57,23 @@ public class MatchThresholdSettings : IProviderConfig
     [FieldDefinition(3, Label = "Replacing files: minimum track match (%)", Type = FieldType.Number, Section = MetadataSectionType.Metadata, HelpText = "For albums that already have files. Lidarr's default is 60, lowest allowed is 40.", HelpTextWarning = ReplacingTrackFieldWarning)]
     public int ReplacingTrackMatchMinimum { get; set; } = LidarrTrackMatchMinimum;
 
-    [FieldDefinition(4, Label = "Backed up and accept data-loss risk", Type = FieldType.Checkbox, Section = MetadataSectionType.Metadata, HelpText = AcknowledgementText, HelpTextWarning = AcknowledgementWarning)]
+    [FieldDefinition(4, Label = "Fewer tracks: allow for a quality upgrade", Type = FieldType.Checkbox, Section = MetadataSectionType.Metadata, HelpText = "Lets a download replace a different release that has more tracks, when no new file is a lower quality than any file you have and the worst new file beats your worst file. Lidarr rejects these with \"Has fewer tracks than existing release\".", HelpTextWarning = FewerTracksFieldWarning)]
+    public bool AllowFewerTracksForQualityUpgrade { get; set; }
+
+    [FieldDefinition(5, Label = "Fewer tracks: most tracks to give up", Type = FieldType.Number, Section = MetadataSectionType.Metadata, HelpText = "Used with the option above. A download that is short by more tracks than this is still rejected. Default is 2.")]
+    public int MaxTracksLost { get; set; } = DefaultMaxTracksLost;
+
+    [FieldDefinition(6, Label = "Backed up and accept data-loss risk", Type = FieldType.Checkbox, Section = MetadataSectionType.Metadata, HelpText = AcknowledgementText, HelpTextWarning = AcknowledgementWarning)]
     public bool AcknowledgeDataLossRisk { get; set; }
 
     internal const string AcknowledgementText =
-        "I have a current backup of my music and Lidarr database, and accept that lower values can import wrong releases and replace or remove files I have.";
+        "I have a current backup of my music and Lidarr database, and accept that lower values and the fewer-tracks option can import wrong releases and replace or remove files I have.";
 
     internal const string AcknowledgementWarning =
-        "Required for values below 80% album or 60% track. Until ticked, Lidarr's defaults are used.";
+        "Required for values below 80% album or 60% track, and for the fewer-tracks option. Until ticked, Lidarr's defaults are used.";
 
     internal const string AcknowledgementRequiredError =
-        "Tick \"Backed up and accept data-loss risk\" to save values below 80% album or 60% track.";
+        "Tick \"Backed up and accept data-loss risk\" to save values below 80% album or 60% track, or the fewer-tracks option.";
 
     /// <summary>True when any minimum is below Lidarr's built-in value, which is what can cause data loss.</summary>
     public bool LowersAnyThreshold() =>
@@ -70,9 +82,13 @@ public class MatchThresholdSettings : IProviderConfig
         ReplacingAlbumMatchMinimum < LidarrAlbumMatchMinimum ||
         ReplacingTrackMatchMinimum < LidarrTrackMatchMinimum;
 
+    /// <summary>True when any setting loosens a Lidarr check, so the acknowledgement is required.</summary>
+    public bool NeedsAcknowledgement() => LowersAnyThreshold() || AllowFewerTracksForQualityUpgrade;
+
     /// <summary>
     /// The thresholds imports use. Without the acknowledgement, each minimum is raised to at least
     /// Lidarr's default, so settings saved before the checkbox existed can't lower anything.
+    /// The fewer-tracks option is off without it too.
     /// </summary>
     public MatchThresholdProfile ToProfile()
     {
@@ -83,7 +99,12 @@ public class MatchThresholdSettings : IProviderConfig
 
         return new MatchThresholdProfile(
             MatchThresholds.FromPercentages(album, track),
-            MatchThresholds.FromPercentages(replacingAlbum, replacingTrack));
+            MatchThresholds.FromPercentages(replacingAlbum, replacingTrack))
+        {
+            FewerTracks = AcknowledgeDataLossRisk && AllowFewerTracksForQualityUpgrade
+                ? FewerTracksPolicy.AllowUpTo(MaxTracksLost)
+                : FewerTracksPolicy.LidarrDefault
+        };
     }
 
     private int Effective(int value, int lidarrDefault)
@@ -103,10 +124,15 @@ public class MatchThresholdSettingsValidator : AbstractValidator<MatchThresholdS
         Range(c => c.ReplacingAlbumMatchMinimum, MatchThresholdSettings.AlbumMatchFloor);
         Range(c => c.ReplacingTrackMatchMinimum, MatchThresholdSettings.TrackMatchFloor);
 
+        RuleFor(c => c.MaxTracksLost)
+            .InclusiveBetween(1, MatchThresholdSettings.MaxTracksLostCeiling)
+            .When(c => c.AllowFewerTracksForQualityUpgrade)
+            .WithMessage($"Must be between 1 and {MatchThresholdSettings.MaxTracksLostCeiling}");
+
         // An error, not a warning: lowered values can't be saved without the acknowledgement.
         RuleFor(c => c.AcknowledgeDataLossRisk)
             .Equal(true)
-            .When(c => c.LowersAnyThreshold())
+            .When(c => c.NeedsAcknowledgement())
             .WithMessage(MatchThresholdSettings.AcknowledgementRequiredError);
 
         // Warnings, not errors: Lidarr shows them when saving and saves only after Save is clicked again.
@@ -157,10 +183,13 @@ public class MatchThresholdSettingsValidator : AbstractValidator<MatchThresholdS
 }
 
 /// <summary>
-/// The two threshold sets. When they are equal, the check skips looking up the album's existing files.
+/// The two threshold sets, plus the fewer-tracks policy. When the sets are equal, the album-match check
+/// skips looking up the album's existing files.
 /// </summary>
 public sealed record MatchThresholdProfile(MatchThresholds MissingAlbum, MatchThresholds Replacing)
 {
+    public FewerTracksPolicy FewerTracks { get; init; } = FewerTracksPolicy.LidarrDefault;
+
     public static readonly MatchThresholdProfile LidarrDefaults = new(MatchThresholds.LidarrDefaults, MatchThresholds.LidarrDefaults);
 
     public bool SetsDiffer => MissingAlbum != Replacing;
@@ -169,6 +198,19 @@ public sealed record MatchThresholdProfile(MatchThresholds MissingAlbum, MatchTh
     public MatchThresholds Strictest => new(
         Math.Min(MissingAlbum.AlbumDistance, Replacing.AlbumDistance),
         Math.Min(MissingAlbum.TrackDistance, Replacing.TrackDistance));
+}
+
+/// <summary>
+/// Whether a download with fewer tracks than the files the album has may replace them when it is a
+/// quality upgrade, and how many tracks it may be short by. Lidarr's own behavior is to never allow it.
+/// </summary>
+public sealed record FewerTracksPolicy(bool AllowForQualityUpgrade, int MaxTracksLost)
+{
+    public static readonly FewerTracksPolicy LidarrDefault = new(false, 0);
+
+    // Clamped so a hand-edited saved value can't remove the cap.
+    public static FewerTracksPolicy AllowUpTo(int maxTracksLost) =>
+        new(true, Math.Clamp(maxTracksLost, 1, MatchThresholdSettings.MaxTracksLostCeiling));
 }
 
 /// <summary>

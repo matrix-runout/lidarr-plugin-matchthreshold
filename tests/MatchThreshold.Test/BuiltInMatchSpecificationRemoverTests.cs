@@ -55,6 +55,59 @@ public class BuiltInMatchSpecificationRemoverTests
         Assert.Equal(RemovalResult.FieldNotFound, BuiltInMatchSpecificationRemover.RemoveBuiltIn(other));
     }
 
+    [Fact]
+    public void Removes_built_in_fewer_tracks_check_and_keeps_the_rest()
+    {
+        var builtIn = new MoreTracksSpecification(Logger);
+        var albumMatch = new CloseAlbumMatchSpecification(Logger);
+        var configurable = ConfigurableMoreTracks();
+        var maker = DecisionMaker(builtIn, albumMatch, configurable);
+
+        Assert.Equal(RemovalResult.Removed, BuiltInMatchSpecificationRemover.RemoveBuiltInMoreTracks(maker));
+
+        Assert.Equal(new IImportDecisionEngineSpecification<LocalAlbumRelease>[] { albumMatch, configurable }, AlbumSpecifications(maker));
+        Assert.Equal(RemovalResult.AlreadyRemoved, BuiltInMatchSpecificationRemover.RemoveBuiltInMoreTracks(maker));
+    }
+
+    [Fact]
+    public void Leaves_built_in_fewer_tracks_check_when_configurable_one_is_missing()
+    {
+        var builtIn = new MoreTracksSpecification(Logger);
+        var maker = DecisionMaker(builtIn, Configurable());
+
+        Assert.Equal(RemovalResult.ConfigurableMissing, BuiltInMatchSpecificationRemover.RemoveBuiltInMoreTracks(maker));
+        Assert.Contains(builtIn, AlbumSpecifications(maker));
+    }
+
+    [Fact]
+    public void Startup_swaps_both_checks()
+    {
+        var albumMatch = Configurable();
+        var moreTracks = ConfigurableMoreTracks();
+        var maker = DecisionMaker(new CloseAlbumMatchSpecification(Logger), new MoreTracksSpecification(Logger), albumMatch, moreTracks);
+
+        new BuiltInMatchSpecificationRemover(new Lazy<IMakeImportDecision>(() => maker), Logger).Handle(new NzbDrone.Core.Lifecycle.ApplicationStartedEvent());
+
+        Assert.Equal(new IImportDecisionEngineSpecification<LocalAlbumRelease>[] { albumMatch, moreTracks }, AlbumSpecifications(maker));
+    }
+
+    [Fact]
+    public void Startup_still_swaps_the_album_match_check_when_the_fewer_tracks_one_cannot_be()
+    {
+        var builtInMoreTracks = new MoreTracksSpecification(Logger);
+        var albumMatch = Configurable();
+        var maker = DecisionMaker(new CloseAlbumMatchSpecification(Logger), builtInMoreTracks, albumMatch);
+
+        new BuiltInMatchSpecificationRemover(new Lazy<IMakeImportDecision>(() => maker), Logger).Handle(new NzbDrone.Core.Lifecycle.ApplicationStartedEvent());
+
+        Assert.Equal(new IImportDecisionEngineSpecification<LocalAlbumRelease>[] { builtInMoreTracks, albumMatch }, AlbumSpecifications(maker));
+    }
+
+    private static ConfigurableMoreTracksSpecification ConfigurableMoreTracks()
+    {
+        return new ConfigurableMoreTracksSpecification(new Mock<IMatchThresholdSettingsReader>().Object, TrackSpecs.None, Logger);
+    }
+
     private static ConfigurableCloseAlbumMatchSpecification Configurable()
     {
         return new ConfigurableCloseAlbumMatchSpecification(new Mock<IMatchThresholdSettingsReader>().Object, new Mock<NzbDrone.Core.MediaFiles.IMediaFileService>().Object, Logger);

@@ -25,11 +25,25 @@ public class RegistrationTests
             .Select(r => r.Factory.ImplementationType)
             .ToList();
         Assert.Contains(typeof(ConfigurableCloseAlbumMatchSpecification), albumChecks);
+        Assert.Contains(typeof(ConfigurableMoreTracksSpecification), albumChecks);
 
         var startupHandlers = container.GetServiceRegistrations()
             .Where(r => r.ServiceType == typeof(IHandle<ApplicationStartedEvent>))
             .Select(r => r.Factory.ImplementationType);
         Assert.Contains(typeof(BuiltInMatchSpecificationRemover), startupHandlers);
         Assert.Contains(typeof(StaleInstallCleanup), startupHandlers);
+    }
+
+    [Fact]
+    public void Lidarr_container_supplies_the_track_checks_lazily()
+    {
+        var container = new Container(rules => rules.WithNzbDroneRules())
+            .AutoAddServices(new List<System.Reflection.Assembly> { typeof(MatchThresholdPlugin).Assembly });
+        var trackCheck = new Moq.Mock<IImportDecisionEngineSpecification<LocalTrack>>().Object;
+        container.RegisterInstance(trackCheck);
+
+        var lazy = container.Resolve<Lazy<IEnumerable<IImportDecisionEngineSpecification<LocalTrack>>>>();
+
+        Assert.Equal(new[] { trackCheck }, lazy.Value);
     }
 }
