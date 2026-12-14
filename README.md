@@ -9,6 +9,14 @@ Worst track match: 55.0% vs 60% [track title]
 
 The 80% and 60% values are hardcoded in Lidarr. This plugin makes them settings.
 
+Lidarr also rejects a download that matched a different release of an album when it has fewer tracks than the files you have, even when the download is a higher quality:
+
+```text
+Has fewer tracks than existing release
+```
+
+This plugin adds an option to accept those downloads when they're a quality upgrade. See [Quality upgrades with fewer tracks](#quality-upgrades-with-fewer-tracks).
+
 ## Install
 
 1. In Lidarr, go to **System > Plugins**.
@@ -31,12 +39,12 @@ If **System > Plugins** still lists Match Threshold twice after the restart, uni
 2. Go to **Settings > Metadata** and open **Match Threshold**.
 3. Select **Enable**.
 4. Set the values.
-5. If any value is below Lidarr's default, select **Backed up and accept data-loss risk**. You can't save lowered values without it.
+5. If any value is below Lidarr's default, or **Fewer tracks: allow for a quality upgrade** is selected, select **Backed up and accept data-loss risk**. You can't save those settings without it.
 6. Save.
 
 > **Warning:** This plugin can lead to data loss. A lowered minimum lets Lidarr import the wrong release, and a wrong import can replace or remove files you already have. Keep a current backup and a recycle bin (Settings > Media Management).
 
-While **Backed up and accept data-loss risk** is cleared, any value below Lidarr's default is ignored and Lidarr's 80% and 60% are used. Lidarr logs a warning once when this happens. Values above the defaults don't need the checkbox.
+While **Backed up and accept data-loss risk** is cleared, any value below Lidarr's default is ignored and Lidarr's 80% and 60% are used. The fewer-tracks option is ignored too. Lidarr logs a warning once when this happens. Values above the defaults don't need the checkbox.
 
 The lowest values allowed are 60% for album match and 40% for track match. Below those, a "match" is usually a different album by the same artist, or a different song. A value saved below them by an earlier version is treated as the lowest allowed value.
 
@@ -57,9 +65,35 @@ Changes apply to the next import. You don't need to restart.
 
 Saving a value below Lidarr's default shows a warning in the dialog. You also get a warning when replacing files is set looser than missing albums. Select **Save** again to confirm. On the Metadata page, the card lists the settings under "Metadata". Lidarr's card shows setting names only, not their values.
 
-While the entry is disabled, the plugin uses Lidarr's built-in 80% and 60%, so the result is the same as without the plugin.
+While the entry is disabled, the plugin uses Lidarr's built-in 80% and 60% and rejects releases with fewer tracks, so the result is the same as without the plugin.
 
 The Match Threshold entry doesn't write any metadata files. It sits under Metadata only because that's the place Lidarr gives a plugin a settings page.
+
+## Quality upgrades with fewer tracks
+
+An album in MusicBrainz often has several releases, such as a 12-track standard edition and a 14-track deluxe edition. When a download matches a different release than the one you have, Lidarr rejects it if it has fewer tracks than you have files. Quality doesn't matter: a 12-track FLAC download can't replace 14 MP3 files.
+
+Two settings change that:
+
+| Setting | Default | What it does |
+|---|---|---|
+| Fewer tracks: allow for a quality upgrade | Off | Accepts a download with fewer tracks when it's a quality upgrade. |
+| Fewer tracks: most tracks to give up | 2 | The download can be short by this many tracks at most. Allowed values are 1 to 99. |
+
+A download is a quality upgrade when its lowest-quality file is a higher quality than the lowest-quality file you have for the album. Quality order comes from the artist's quality profile. A proper or repack of the same quality doesn't count.
+
+> **Warning:** When Lidarr imports a different release, it removes the files of the release you had. Your library loses the tracks the new release doesn't have. With a recycle bin set (Settings > Media Management), they go there.
+
+The option needs **Backed up and accept data-loss risk**. It applies to downloads only, not to files already in your library when Lidarr rescans them.
+
+When the option is on and a download is still rejected, the message says why:
+
+```text
+Has fewer tracks than existing release (3 fewer, at most 2 allowed)
+Has fewer tracks than existing release (not a quality upgrade)
+```
+
+Lidarr's other checks still apply. The download must still pass the album and track match minimums.
 
 ## Choosing a value
 
@@ -77,12 +111,14 @@ To import a single album without changing any setting, use **Manual Import**.
 Lidarr runs a list of import checks, and every check must pass. A plugin can add a check but has no supported way to remove a built-in one. This plugin:
 
 1. Adds `ConfigurableCloseAlbumMatchSpecification`, a copy of Lidarr's `CloseAlbumMatchSpecification` that reads its two thresholds from the settings above.
-2. At startup, removes Lidarr's built-in `CloseAlbumMatchSpecification` from the import decision maker's list of checks.
+2. Adds `ConfigurableMoreTracksSpecification`, a copy of Lidarr's `MoreTracksSpecification` with the quality-upgrade exception.
+3. At startup, removes Lidarr's built-in `CloseAlbumMatchSpecification` and `MoreTracksSpecification` from the import decision maker's list of checks.
 
-Step 2 uses reflection on a private field (`ImportDecisionMaker._albumSpecifications`). If a future Lidarr version renames that field or class, the plugin logs an error at startup and leaves the built-in check in place. Imports keep working with Lidarr's 80% threshold, and your setting has no effect until the plugin is updated. Look for `Match Threshold:` in the Lidarr log to see which happened:
+Step 3 uses reflection on a private field (`ImportDecisionMaker._albumSpecifications`). If a future Lidarr version renames that field or one of the classes, the plugin logs an error at startup and leaves that built-in check in place. Imports keep working with Lidarr's behavior, and the matching settings have no effect until the plugin is updated. The two checks are replaced independently, so one can work when the other doesn't. Look for `Match Threshold:` in the Lidarr log to see which happened:
 
-- `replaced Lidarr's built-in album match check with the configurable one`: working.
-- `could not find Lidarr's album match checks`: this Lidarr version isn't supported yet.
+- `replaced Lidarr's built-in album match check with the configurable one`: the match minimums are working.
+- `replaced Lidarr's built-in fewer-tracks check with the configurable one`: the fewer-tracks option is working.
+- `could not find Lidarr's import checks`: this Lidarr version isn't supported yet. The message names the check that wasn't replaced.
 
 ## Build
 
@@ -93,3 +129,45 @@ dotnet test tests/MatchThreshold.Test/MatchThreshold.Test.csproj -c Release
 ```
 
 The plugin package is written to `_temp/bin/Release/net8.0/MatchThreshold/Lidarr.Plugin.MatchThreshold.net8.0.zip`. For Lidarr 4.x, build with `-p:PluginTargetFramework=net10.0` against Lidarr 4.x reference assemblies; see `.github/workflows/build.yml`.
+
+## Changelog
+
+Release numbers come from the build number, so the sequence has gaps. Unreleased lists changes that aren't in a release yet.
+
+### Unreleased
+
+- Added **Fewer tracks: allow for a quality upgrade** and **Fewer tracks: most tracks to give up**. A download with fewer tracks than the release you have can now replace it when it's a quality upgrade. Off by default, and needs **Backed up and accept data-loss risk**.
+- The plugin now also replaces Lidarr's built-in `MoreTracksSpecification` at startup. With the new option off, imports behave as before.
+
+### 1.0.0.12 (2026-12-03)
+
+- No change to the plugin. Added review tooling configuration to the repository.
+
+### 1.0.0.10 (2026-11-29)
+
+- On its first start, removes the copy of the plugin left in the previous owner's folder and asks for a restart.
+
+### 1.0.0.8 (2026-11-27)
+
+- Moved the repository to `matrix-runout/lidarr-plugin-matchthreshold`.
+
+### 1.0.0.6 (2026-11-25)
+
+- Added lowest allowed values: 60% for album match and 40% for track match.
+- Shortened the warnings in the settings dialog.
+
+### 1.0.0.5 (2026-11-24)
+
+- Added **Backed up and accept data-loss risk**. Values below Lidarr's defaults can't be saved, and aren't used, without it.
+
+### 1.0.0.4 (2026-11-24)
+
+- Added separate minimums for missing albums and for downloads that replace files.
+
+### 1.0.0.3 (2026-11-24)
+
+- Saving a value below Lidarr's default now shows a warning in the settings dialog.
+
+### 1.0.0.2 (2026-11-24)
+
+- First release. Album match and track match minimums are settings.

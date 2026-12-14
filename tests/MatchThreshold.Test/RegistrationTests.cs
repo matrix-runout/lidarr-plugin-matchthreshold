@@ -25,6 +25,7 @@ public class RegistrationTests
             .Select(r => r.Factory.ImplementationType)
             .ToList();
         Assert.Contains(typeof(ConfigurableCloseAlbumMatchSpecification), albumChecks);
+        Assert.Contains(typeof(ConfigurableMoreTracksSpecification), albumChecks);
 
         var startupHandlers = container.GetServiceRegistrations()
             .Where(r => r.ServiceType == typeof(IHandle<ApplicationStartedEvent>))
