@@ -1,5 +1,6 @@
 using DryIoc;
 using NzbDrone.Common.Composition.Extensions;
+using NzbDrone.Core.DecisionEngine.Specifications;
 using NzbDrone.Core.Lifecycle;
 using NzbDrone.Core.MediaFiles.TrackImport;
 using NzbDrone.Core.Messaging.Events;
@@ -26,6 +27,11 @@ public class RegistrationTests
             .ToList();
         Assert.Contains(typeof(ConfigurableCloseAlbumMatchSpecification), albumChecks);
         Assert.Contains(typeof(ConfigurableMoreTracksSpecification), albumChecks);
+
+        var searchChecks = container.GetServiceRegistrations()
+            .Where(r => r.ServiceType == typeof(IDecisionEngineSpecification))
+            .Select(r => r.Factory.ImplementationType);
+        Assert.Contains(typeof(ConfigurableAcceptableSizeSpecification), searchChecks);
 
         var startupHandlers = container.GetServiceRegistrations()
             .Where(r => r.ServiceType == typeof(IHandle<ApplicationStartedEvent>))

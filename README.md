@@ -17,6 +17,14 @@ Has fewer tracks than existing release
 
 This plugin adds an option to accept those downloads when they're a quality upgrade. See [Quality upgrades with fewer tracks](#quality-upgrades-with-fewer-tracks).
 
+Lidarr also rejects every search result for an album that has no track lengths in MusicBrainz:
+
+```text
+Album duration is 0, unable to validate size until it is available
+```
+
+This plugin adds an option to accept those results for albums you don't have yet. See [Albums with no track lengths](#albums-with-no-track-lengths).
+
 ## Install
 
 1. In Lidarr, go to **System > Plugins**.
@@ -107,6 +115,29 @@ Has fewer tracks than existing release (not every track would import: a track ma
 
 Lidarr's other checks still apply. The download must still pass the album and track match minimums.
 
+## Albums with no track lengths
+
+Lidarr's size limits depend on the length of the album. When MusicBrainz has no track lengths for it, Lidarr rejects every search result, even for a quality with no size limit.
+
+**Unknown album length: accept for missing albums** changes that. It's off by default.
+
+| Album | Option off (Lidarr's behavior) | Option on |
+|---|---|---|
+| Has no files | Rejected | Accepted without a size check |
+| Has any files | Rejected, unless the quality has no minimum and no maximum size | Always rejected |
+
+With the option on, a rejection links to the MusicBrainz release to fix:
+
+```text
+Album duration is 0, unable to validate size until it is available (album already has files). Add track lengths in MusicBrainz, then refresh the artist: https://musicbrainz.org/release/...
+```
+
+For an accepted album, Lidarr logs a warning with the same link, once per album until Lidarr restarts.
+
+Without a size check, a release that is far too small or too large for the album can be downloaded. Lidarr's other search checks and the import match minimums still apply. Adding the track lengths in MusicBrainz brings the size check back. Lidarr can take some hours to receive a MusicBrainz edit.
+
+The option doesn't need **Backed up and accept data-loss risk**, because it only accepts releases for albums that have no files.
+
 ## Choosing a value
 
 Lowering the minimum lets more albums import automatically. It also lets more wrong matches import, such as a different edition, a regional release, or a different album with a similar name. Lower it a little at a time. Something like 75% fixes most near misses caused by a missing country or a slightly different album title.
@@ -120,17 +151,19 @@ To import a single album without changing any setting, use **Manual Import**.
 
 ## How it works
 
-Lidarr runs a list of import checks, and every check must pass. A plugin can add a check but has no supported way to remove a built-in one. This plugin:
+Lidarr runs a list of checks on search results and another on imports, and every check must pass. A plugin can add a check but has no supported way to remove a built-in one. This plugin:
 
 1. Adds `ConfigurableCloseAlbumMatchSpecification`, a copy of Lidarr's `CloseAlbumMatchSpecification` that reads its two thresholds from the settings above.
 2. Adds `ConfigurableMoreTracksSpecification`, a copy of Lidarr's `MoreTracksSpecification` with the quality-upgrade exception.
-3. At startup, removes Lidarr's built-in `CloseAlbumMatchSpecification` and `MoreTracksSpecification` from the import decision maker's list of checks.
+3. Adds `ConfigurableAcceptableSizeSpecification`, which handles albums with no known length and passes every other album to Lidarr's `AcceptableSizeSpecification`.
+4. At startup, removes Lidarr's built-in `CloseAlbumMatchSpecification` and `MoreTracksSpecification` from the import decision maker's list of checks, and `AcceptableSizeSpecification` from the download decision maker's list.
 
-Step 3 uses reflection on a private field (`ImportDecisionMaker._albumSpecifications`). If a future Lidarr version renames that field or one of the classes, the plugin logs an error at startup and leaves that built-in check in place. Imports keep working with Lidarr's behavior, and the matching settings have no effect until the plugin is updated. The two checks are replaced independently, so one can work when the other doesn't. Look for `Match Threshold:` in the Lidarr log to see which happened:
+Step 4 uses reflection on two private fields (`ImportDecisionMaker._albumSpecifications` and `DownloadDecisionMaker._specifications`). If a future Lidarr version renames a field or one of the classes, the plugin logs an error at startup and leaves that built-in check in place. Lidarr keeps its own behavior for it, and the matching settings have no effect until the plugin is updated. The checks are replaced independently, so one can work when another doesn't. Look for `Match Threshold:` in the Lidarr log to see which happened:
 
 - `replaced Lidarr's built-in album match check with the configurable one`: the match minimums are working.
 - `replaced Lidarr's built-in fewer-tracks check with the configurable one`: the fewer-tracks option is working.
-- `could not find Lidarr's import checks`: this Lidarr version isn't supported yet. The message names the check that wasn't replaced.
+- `replaced Lidarr's built-in size check with the configurable one`: the unknown-length option is working.
+- `could not find Lidarr's checks`: this Lidarr version isn't supported yet. The message names the check that wasn't replaced.
 
 ## Build
 
@@ -147,6 +180,11 @@ The plugin package is written to `_temp/bin/Release/net8.0/MatchThreshold/Lidarr
 Release numbers come from the build number, so the sequence has gaps. Unreleased lists changes that aren't in a release yet.
 
 ### Unreleased
+
+- Added **Unknown album length: accept for missing albums**. Albums with no track lengths in MusicBrainz are accepted without a size check when you have no files for them, and always rejected when you do. The rejection or log warning links to the MusicBrainz release to fix. Off by default.
+- The plugin now also replaces Lidarr's built-in `AcceptableSizeSpecification` at startup. With the new option off, searches behave as before.
+
+### 1.0.0.17 (2026-12-14)
 
 - Added **Fewer tracks: allow for a quality upgrade** and **Fewer tracks: most tracks to give up**. A download with fewer tracks than the release you have can now replace it when it's a quality upgrade. Off by default, and needs **Backed up and accept data-loss risk**.
 - The plugin now also replaces Lidarr's built-in `MoreTracksSpecification` at startup. With the new option off, imports behave as before.

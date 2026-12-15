@@ -1,10 +1,13 @@
 using System.Reflection;
 using Moq;
 using NLog;
+using NzbDrone.Core.DecisionEngine;
+using NzbDrone.Core.DecisionEngine.Specifications;
 using NzbDrone.Core.MediaFiles.TrackImport;
 using NzbDrone.Core.MediaFiles.TrackImport.Specifications;
 using NzbDrone.Core.Parser.Model;
 using NzbDrone.Core.Plugins.MatchThreshold;
+using NzbDrone.Core.Qualities;
 using Xunit;
 using RemovalResult = NzbDrone.Core.Plugins.MatchThreshold.BuiltInMatchSpecificationRemover.RemovalResult;
 
@@ -86,7 +89,7 @@ public class BuiltInMatchSpecificationRemoverTests
         var moreTracks = ConfigurableMoreTracks();
         var maker = DecisionMaker(new CloseAlbumMatchSpecification(Logger), new MoreTracksSpecification(Logger), albumMatch, moreTracks);
 
-        new BuiltInMatchSpecificationRemover(new Lazy<IMakeImportDecision>(() => maker), Logger).Handle(new NzbDrone.Core.Lifecycle.ApplicationStartedEvent());
+        Remover(maker, SearchMaker()).Handle(new NzbDrone.Core.Lifecycle.ApplicationStartedEvent());
 
         Assert.Equal(new IImportDecisionEngineSpecification<LocalAlbumRelease>[] { albumMatch, moreTracks }, AlbumSpecifications(maker));
     }
@@ -98,9 +101,49 @@ public class BuiltInMatchSpecificationRemoverTests
         var albumMatch = Configurable();
         var maker = DecisionMaker(new CloseAlbumMatchSpecification(Logger), builtInMoreTracks, albumMatch);
 
-        new BuiltInMatchSpecificationRemover(new Lazy<IMakeImportDecision>(() => maker), Logger).Handle(new NzbDrone.Core.Lifecycle.ApplicationStartedEvent());
+        Remover(maker, SearchMaker()).Handle(new NzbDrone.Core.Lifecycle.ApplicationStartedEvent());
 
         Assert.Equal(new IImportDecisionEngineSpecification<LocalAlbumRelease>[] { builtInMoreTracks, albumMatch }, AlbumSpecifications(maker));
+    }
+
+    [Fact]
+    public void Startup_swaps_the_size_check_even_when_the_import_checks_cannot_be()
+    {
+        var other = new Mock<IDecisionEngineSpecification>().Object;
+        var configurable = ConfigurableSize();
+        var searchMaker = SearchMaker(BuiltInSize(), other, configurable);
+
+        Remover(new Mock<IMakeImportDecision>().Object, searchMaker).Handle(new NzbDrone.Core.Lifecycle.ApplicationStartedEvent());
+
+        Assert.Equal(new[] { other, configurable }, SearchSpecifications(searchMaker));
+        Assert.Equal(RemovalResult.AlreadyRemoved, BuiltInMatchSpecificationRemover.RemoveBuiltInSize(searchMaker));
+    }
+
+    [Fact]
+    public void Leaves_built_in_size_check_when_configurable_one_is_missing()
+    {
+        var builtIn = BuiltInSize();
+        var searchMaker = SearchMaker(builtIn);
+
+        Assert.Equal(RemovalResult.ConfigurableMissing, BuiltInMatchSpecificationRemover.RemoveBuiltInSize(searchMaker));
+        Assert.Equal(new IDecisionEngineSpecification[] { builtIn }, SearchSpecifications(searchMaker));
+    }
+
+    private static BuiltInMatchSpecificationRemover Remover(IMakeImportDecision maker, IMakeDownloadDecision searchMaker) =>
+        new(new Lazy<IMakeImportDecision>(() => maker), new Lazy<IMakeDownloadDecision>(() => searchMaker), Logger);
+
+    private static AcceptableSizeSpecification BuiltInSize() => new(new Mock<IQualityDefinitionService>().Object, Logger);
+
+    private static ConfigurableAcceptableSizeSpecification ConfigurableSize() =>
+        new(new Mock<IMatchThresholdSettingsReader>().Object, new Mock<NzbDrone.Core.MediaFiles.IMediaFileService>().Object, new Mock<IQualityDefinitionService>().Object, Logger);
+
+    private static DownloadDecisionMaker SearchMaker(params IDecisionEngineSpecification[] specifications) =>
+        new(specifications, null, null, null, Logger);
+
+    private static List<IDecisionEngineSpecification> SearchSpecifications(DownloadDecisionMaker maker)
+    {
+        var field = typeof(DownloadDecisionMaker).GetField(BuiltInMatchSpecificationRemover.DownloadFieldName, BindingFlags.Instance | BindingFlags.NonPublic)!;
+        return ((IEnumerable<IDecisionEngineSpecification>)field.GetValue(maker)!).ToList();
     }
 
     private static ConfigurableMoreTracksSpecification ConfigurableMoreTracks()

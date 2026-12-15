@@ -63,7 +63,10 @@ public class MatchThresholdSettings : IProviderConfig
     [FieldDefinition(5, Label = "Fewer tracks: most tracks to give up", Type = FieldType.Number, Section = MetadataSectionType.Metadata, HelpText = "Used with the option above. A download that is short by more tracks than this is still rejected. Default is 2.")]
     public int MaxTracksLost { get; set; } = DefaultMaxTracksLost;
 
-    [FieldDefinition(6, Label = "Backed up and accept data-loss risk", Type = FieldType.Checkbox, Section = MetadataSectionType.Metadata, HelpText = AcknowledgementText, HelpTextWarning = AcknowledgementWarning)]
+    [FieldDefinition(6, Label = "Unknown album length: accept for missing albums", Type = FieldType.Checkbox, Section = MetadataSectionType.Metadata, HelpText = "For albums with no track lengths in MusicBrainz, which Lidarr rejects with \"Album duration is 0\". Accepts releases without a size check when the album has no files, and always rejects them when it has files.")]
+    public bool AcceptUnknownLengthWhenMissing { get; set; }
+
+    [FieldDefinition(7, Label = "Backed up and accept data-loss risk", Type = FieldType.Checkbox, Section = MetadataSectionType.Metadata, HelpText = AcknowledgementText, HelpTextWarning = AcknowledgementWarning)]
     public bool AcknowledgeDataLossRisk { get; set; }
 
     internal const string AcknowledgementText =
@@ -103,7 +106,10 @@ public class MatchThresholdSettings : IProviderConfig
         {
             FewerTracks = AcknowledgeDataLossRisk && AllowFewerTracksForQualityUpgrade
                 ? FewerTracksPolicy.AllowUpTo(MaxTracksLost)
-                : FewerTracksPolicy.LidarrDefault
+                : FewerTracksPolicy.LidarrDefault,
+
+            // No acknowledgement needed: it only loosens the check for albums that have no files to lose.
+            AcceptUnknownLengthWhenMissing = AcceptUnknownLengthWhenMissing
         };
     }
 
@@ -183,12 +189,15 @@ public class MatchThresholdSettingsValidator : AbstractValidator<MatchThresholdS
 }
 
 /// <summary>
-/// The two threshold sets, plus the fewer-tracks policy. When the sets are equal, the album-match check
+/// The two threshold sets, plus the fewer-tracks and unknown-length policies. When the sets are equal, the album-match check
 /// skips looking up the album's existing files.
 /// </summary>
 public sealed record MatchThresholdProfile(MatchThresholds MissingAlbum, MatchThresholds Replacing)
 {
     public FewerTracksPolicy FewerTracks { get; init; } = FewerTracksPolicy.LidarrDefault;
+
+    /// <summary>Accept releases of albums with no known length when the album has no files, and reject them when it has.</summary>
+    public bool AcceptUnknownLengthWhenMissing { get; init; }
 
     public static readonly MatchThresholdProfile LidarrDefaults = new(MatchThresholds.LidarrDefaults, MatchThresholds.LidarrDefaults);
 
