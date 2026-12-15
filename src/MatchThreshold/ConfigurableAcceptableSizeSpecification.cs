@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Linq;
 using NLog;
 using NzbDrone.Core.DecisionEngine;
@@ -47,48 +46,78 @@ public class ConfigurableAcceptableSizeSpecification : IDecisionEngineSpecificat
 
     public Decision IsSatisfiedBy(RemoteAlbum subject, SearchCriteriaBase searchCriteria)
     {
-        if (!LengthIsUnknown(subject.Albums) || !_settings.Current().AcceptUnknownLengthWhenMissing)
+        if (!_settings.Current().AcceptUnknownLengthWhenMissing)
         {
             return _builtIn.IsSatisfiedBy(subject, searchCriteria);
         }
 
-        var fix = $"Add track lengths in MusicBrainz, then refresh the artist: {string.Join(", ", subject.Albums.Select(MusicBrainzUrl))}";
-
-        if (AnyAlbumHasFiles(subject.Albums))
+        // Per album, not the total: in a discography, one album's length would hide another's missing one.
+        var unknown = subject.Albums.Where(LengthIsUnknown).ToList();
+        if (unknown.Count == 0)
         {
-            return Decision.Reject($"{UnknownLengthRejection} (album already has files). {fix}");
+            return _builtIn.IsSatisfiedBy(subject, searchCriteria);
         }
 
-        foreach (var album in subject.Albums.Where(a => _warnedAlbums.TryAdd(a.Id, true)))
+        // Any album in the release counts, because its size can't be checked as a whole.
+        var files = FindExistingFiles(subject);
+        if (files != ExistingFiles.None)
         {
-            _logger.Warn("Match Threshold: {0} has no track lengths, so releases are accepted without a size check. Add track lengths in MusicBrainz, then refresh the artist: {1}", album.Title, MusicBrainzUrl(album));
+            var reason = files == ExistingFiles.Found ? "album already has files" : "could not check for existing files";
+            return Decision.Reject($"{UnknownLengthRejection} ({reason}). Add track lengths in MusicBrainz, then refresh the artist: {string.Join(", ", unknown.Select(MusicBrainzUrl))}");
+        }
+
+        foreach (var album in unknown.Where(a => _warnedAlbums.TryAdd(a.Id, true)))
+        {
+            _logger.Warn("Match Threshold: {0} has no track lengths, so the size check is skipped for its releases. Add track lengths in MusicBrainz, then refresh the artist: {1}", album.Title, MusicBrainzUrl(album));
         }
 
         return Decision.Accept();
     }
 
-    /// <summary>The same condition Lidarr's check uses: no candidate release of any album has a length.</summary>
-    private static bool LengthIsUnknown(List<Album> albums)
+    /// <summary>No candidate release has a length, by the same arithmetic as Lidarr's check.</summary>
+    private static bool LengthIsUnknown(Album album)
     {
-        return albums.Count > 0 &&
-               albums.Select(a => a.AlbumReleases.Value
-                   .Where(r => r.Monitored || a.AnyReleaseOk)
-                   .Select(r => r.Duration)
-                   .DefaultIfEmpty()
-                   .Max()).Sum() / 1000 == 0;
+        return album.AlbumReleases.Value
+            .Where(r => r.Monitored || album.AnyReleaseOk)
+            .Select(r => r.Duration)
+            .DefaultIfEmpty()
+            .Max() / 1000 == 0;
     }
 
-    private bool AnyAlbumHasFiles(List<Album> albums)
+    private ExistingFiles FindExistingFiles(RemoteAlbum subject)
     {
         try
         {
-            return albums.Any(a => _mediaFileService.GetFilesByAlbum(a.Id).Count > 0);
+            if (subject.Albums.Any(a => _mediaFileService.GetFilesByAlbum(a.Id).Count > 0))
+            {
+                return ExistingFiles.Found;
+            }
+
+            // GetFilesByAlbum returns only files linked to a track. Changing an album's release unlinks its
+            // files until the next rescan, so also look for the album's files in the artist folder.
+            var artistPath = subject.Artist?.Path;
+            if (string.IsNullOrEmpty(artistPath))
+            {
+                return ExistingFiles.None;
+            }
+
+            var albumIds = subject.Albums.Select(a => a.Id).ToHashSet();
+            return _mediaFileService.GetFilesWithBasePath(artistPath).Any(f => albumIds.Contains(f.AlbumId))
+                ? ExistingFiles.Found
+                : ExistingFiles.None;
         }
         catch (Exception ex)
         {
-            _logger.Warn(ex, "Match Threshold: could not check the album's existing files, treating it as an album that has files");
-            return true;
+            _logger.Warn(ex, "Match Threshold: could not check the album's existing files, so the release is rejected");
+            return ExistingFiles.Unknown;
         }
+    }
+
+    private enum ExistingFiles
+    {
+        None,
+        Found,
+        Unknown
     }
 
     // Lengths belong to a release, so link the one Lidarr monitors when there is one.

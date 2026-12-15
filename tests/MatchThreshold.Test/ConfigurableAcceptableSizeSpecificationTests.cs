@@ -23,6 +23,7 @@ public class ConfigurableAcceptableSizeSpecificationTests
     public ConfigurableAcceptableSizeSpecificationTests()
     {
         _files.Setup(f => f.GetFilesByAlbum(It.IsAny<int>())).Returns(new List<TrackFile>());
+        _files.Setup(f => f.GetFilesWithBasePath(It.IsAny<string>())).Returns(new List<TrackFile>());
         Limits(0, null);
     }
 
@@ -68,7 +69,43 @@ public class ConfigurableAcceptableSizeSpecificationTests
     {
         _files.Setup(f => f.GetFilesByAlbum(1)).Throws(new InvalidOperationException());
 
-        Assert.False(Decide(true, Album(1, 0)).Accepted);
+        var decision = Decide(true, Album(1, 0));
+
+        Assert.False(decision.Accepted);
+        Assert.Contains("(could not check for existing files)", decision.Reason);
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(7, true)]    // a file of another album by the artist
+    public void Files_not_linked_to_a_track_count_as_present(int fileAlbumId, bool accepted)
+    {
+        _files.Setup(f => f.GetFilesWithBasePath("/music/Artist")).Returns(new List<TrackFile> { new() { AlbumId = fileAlbumId } });
+
+        Assert.Equal(accepted, Decide(true, Album(1, 0)).Accepted);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Discography_is_rejected_when_any_album_has_files_and_links_only_the_unknown_one(int albumWithFiles)
+    {
+        HasFiles(albumWithFiles);
+
+        var decision = Decide(true, Album(1, FiveMinutes), Album(2, 0));
+
+        Assert.False(decision.Accepted);
+        Assert.EndsWith("https://musicbrainz.org/release/release-2", decision.Reason);
+        Assert.DoesNotContain("release-1", decision.Reason);
+    }
+
+    [Fact]
+    public void Missing_discography_is_not_judged_on_the_known_lengths_alone()
+    {
+        Limits(0, 350);
+
+        Assert.True(Spec(true).IsSatisfiedBy(Subject(20_000_000, Album(1, FiveMinutes), Album(2, 0)), null!).Accepted);
+        Assert.Contains("release-2", Assert.Single(_log.Logs, l => l.StartsWith("Warn|")));
     }
 
     [Fact]
@@ -143,6 +180,7 @@ public class ConfigurableAcceptableSizeSpecificationTests
 
     private static RemoteAlbum Subject(long size, params Album[] albums) => new()
     {
+        Artist = new Artist { Path = "/music/Artist" },
         Albums = albums.ToList(),
         Release = new ReleaseInfo { Size = size, Title = "Artist - Album" },
         ParsedAlbumInfo = new ParsedAlbumInfo { Quality = new QualityModel(Quality.FLAC) }

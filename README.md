@@ -17,7 +17,7 @@ Has fewer tracks than existing release
 
 This plugin adds an option to accept those downloads when they're a quality upgrade. See [Quality upgrades with fewer tracks](#quality-upgrades-with-fewer-tracks).
 
-Lidarr also rejects every search result for an album that has no track lengths in MusicBrainz:
+Lidarr also rejects search results for an album that has no track lengths in MusicBrainz:
 
 ```text
 Album duration is 0, unable to validate size until it is available
@@ -117,14 +117,18 @@ Lidarr's other checks still apply. The download must still pass the album and tr
 
 ## Albums with no track lengths
 
-Lidarr's size limits depend on the length of the album. When MusicBrainz has no track lengths for it, Lidarr rejects every search result, even for a quality with no size limit.
+Lidarr's size limits depend on the length of the album. When MusicBrainz has no track lengths for it, Lidarr rejects its search results. That includes qualities set to a minimum of 0 and an unlimited maximum, which is Lidarr's default for lossless.
 
 **Unknown album length: accept for missing albums** changes that. It's off by default.
 
 | Album | Option off (Lidarr's behavior) | Option on |
 |---|---|---|
 | Has no files | Rejected | Accepted without a size check |
-| Has any files | Rejected, unless the quality has no minimum and no maximum size | Always rejected |
+| Has any files | Rejected | Always rejected |
+
+With the option off, Lidarr still accepts a result when the indexer doesn't report its size, or when the quality's minimum size is empty rather than 0 and its maximum is unlimited.
+
+A result can cover several albums, such as a discography. With the option on, if any of them has no known length, the result is rejected when you have files for any album in it, and accepted otherwise.
 
 With the option on, a rejection links to the MusicBrainz release to fix:
 
@@ -132,11 +136,11 @@ With the option on, a rejection links to the MusicBrainz release to fix:
 Album duration is 0, unable to validate size until it is available (album already has files). Add track lengths in MusicBrainz, then refresh the artist: https://musicbrainz.org/release/...
 ```
 
-For an accepted album, Lidarr logs a warning with the same link, once per album until Lidarr restarts.
+When the size check is skipped for a missing album, Lidarr logs a warning with the same link, once per album until Lidarr restarts.
 
-Without a size check, a release that is far too small or too large for the album can be downloaded. Lidarr's other search checks and the import match minimums still apply. Adding the track lengths in MusicBrainz brings the size check back. Lidarr can take some hours to receive a MusicBrainz edit.
+Without a size check, a result that is far too small or too large for the album can be downloaded. Lidarr's other search checks and the import match minimums still apply. Adding the track lengths in MusicBrainz brings the size check back. Lidarr can take some hours to receive a MusicBrainz edit.
 
-The option doesn't need **Backed up and accept data-loss risk**, because it only accepts releases for albums that have no files.
+The option doesn't need **Backed up and accept data-loss risk**, because it only skips the size check for albums that have no files.
 
 ## Choosing a value
 
@@ -181,7 +185,7 @@ Release numbers come from the build number, so the sequence has gaps. Unreleased
 
 ### Unreleased
 
-- Added **Unknown album length: accept for missing albums**. Albums with no track lengths in MusicBrainz are accepted without a size check when you have no files for them, and always rejected when you do. The rejection or log warning links to the MusicBrainz release to fix. Off by default.
+- Added **Unknown album length: accept for missing albums**. Albums with no track lengths in MusicBrainz skip the size check when you have no files for them, and are always rejected when you do. The rejection or log warning links to the MusicBrainz release to fix. Off by default.
 - The plugin now also replaces Lidarr's built-in `AcceptableSizeSpecification` at startup. With the new option off, searches behave as before.
 
 ### 1.0.0.17 (2026-12-14)
